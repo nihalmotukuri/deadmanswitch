@@ -58,6 +58,23 @@ type AuditResponse = {
   signals: Signal[]
 }
 
+type HistoryEntry = {
+  score: number
+  tier: string
+  signalCount: number
+  scannedAt: string
+}
+
+const HISTORY_KEY = 'deadmanswitch_history_v1'
+
+function readHistory(): Record<string, HistoryEntry> {
+  try {
+    return JSON.parse(localStorage.getItem(HISTORY_KEY) || '{}')
+  } catch {
+    return {}
+  }
+}
+
 type BriefResponse = {
   username: string
   model: string
@@ -78,6 +95,7 @@ export default function App() {
   const [data, setData] = useState<BriefResponse | null>(null)
   const [checkedFixes, setCheckedFixes] = useState<Record<string, boolean>>({})
   const [hoveredHour, setHoveredHour] = useState<{ hour: string; count: number } | null>(null)
+  const [previousScan, setPreviousScan] = useState<HistoryEntry | null>(null)
 
   async function runAudit(e: React.FormEvent) {
     e.preventDefault()
@@ -97,6 +115,16 @@ export default function App() {
         throw new Error(body.detail || `Request failed (${res.status})`)
       }
       const json: BriefResponse = await res.json()
+      const key = json.audit.username.toLowerCase()
+      const history = readHistory()
+      setPreviousScan(history[key] || null)
+      history[key] = {
+        score: json.audit.paranoia_score,
+        tier: json.audit.risk_tier,
+        signalCount: json.audit.signals.length,
+        scannedAt: new Date().toISOString(),
+      }
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history))
       setData(json)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong')
@@ -378,7 +406,19 @@ export default function App() {
                     <span className="text-sm font-mono text-zinc-600">/ 100</span>
                     {reducedPoints > 0 && (
                       <span className="ml-auto text-xs font-mono text-emerald-400">
-                        -{reducedPoints} pts
+                        -{reducedPoints} pts (sim)
+                      </span>
+                    )}
+                    {reducedPoints === 0 && previousScan && previousScan.score !== data.audit.paranoia_score && (
+                      <span
+                        className={`ml-auto text-xs font-mono ${
+                          data.audit.paranoia_score < previousScan.score
+                            ? 'text-emerald-400'
+                            : 'text-red-400'
+                        }`}
+                      >
+                        {data.audit.paranoia_score < previousScan.score ? '' : '+'}
+                        {data.audit.paranoia_score - previousScan.score} vs prev
                       </span>
                     )}
                   </div>
@@ -545,7 +585,7 @@ export default function App() {
                 style={{ gridTemplateColumns: 'repeat(24, minmax(0, 1fr))' }}
                 onMouseLeave={() => setHoveredHour(null)}
               >
-                {Object.entries(data.audit.active_hours_utc).map(([hour, count]) => {
+                {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map((hour) => { const count = data.audit.active_hours_utc[hour] ?? 0;
                   const pct = Math.round((count / maxHourCount) * 100)
                   const showLabel = ['00', '06', '12', '18', '23'].includes(hour)
                   return (
