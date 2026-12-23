@@ -6,6 +6,7 @@ import {
   Download,
   FileJson,
   FileWarning,
+  KeyRound,
   Link2,
   Loader2,
   RotateCcw,
@@ -22,6 +23,12 @@ type Signal = {
   points: number
   severity: 'low' | 'medium' | 'high'
   fix: string
+}
+
+type SecretHit = {
+  repo: string
+  type: string
+  redacted: string
 }
 
 type AuditResponse = {
@@ -47,6 +54,7 @@ type AuditResponse = {
     socials: string[]
   }
   leaked_files: string[]
+  secret_hits: SecretHit[]
   signals: Signal[]
 }
 
@@ -143,6 +151,11 @@ export default function App() {
           `- **[+${s.points} · ${s.severity.toUpperCase()}] ${s.label}** — ${s.evidence}\n  - *Fix:* ${s.fix}`
       ),
       '',
+      '## Hardcoded Secret Matches (Redacted)',
+      audit.secret_hits?.length
+        ? audit.secret_hits.map((h) => `- **${h.type}** in \`${h.repo}\` — \`${h.redacted}\``).join('\n')
+        : '- None detected in latest 3 commits per top repo.',
+      '',
       '## Suspicious Files Detected',
       audit.leaked_files.length
         ? audit.leaked_files.map((f) => `- \`${f}\``).join('\n')
@@ -230,6 +243,8 @@ export default function App() {
   const memberSince = data?.audit.profile_summary.created_at
     ? new Date(data.audit.profile_summary.created_at).getUTCFullYear()
     : null
+
+  const secretHits = data?.audit.secret_hits ?? []
 
   return (
     <div className="min-h-screen bg-[#09090b] text-zinc-100 px-5 py-8 selection:bg-red-500/30 selection:text-red-200">
@@ -319,7 +334,7 @@ export default function App() {
             </p>
             <p className="text-xs text-zinc-600 max-w-md mx-auto">
               Pulls public GitHub profile fields, commit author metadata, README links,
-              and top-level repo files. All analysis runs locally through Ollama.
+              recent commit diffs, and top-level repo files. All analysis runs locally through Ollama.
             </p>
           </div>
         )}
@@ -424,8 +439,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Row 2: v0.2 OSINT Strip */}
-            <div className="grid grid-cols-1 md:grid-cols-3 border border-zinc-800 bg-zinc-950 divide-y md:divide-y-0 md:divide-x divide-zinc-800">
+            {/* Row 2: v0.2 + v0.3 OSINT Strip */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 border border-zinc-800 bg-zinc-950 divide-y lg:divide-y-0 lg:divide-x divide-zinc-800">
               <div className="p-4 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-500">
                   <Clock className="w-3.5 h-3.5 text-amber-400" />
@@ -483,6 +498,30 @@ export default function App() {
                 ) : (
                   <p className="text-xs font-mono text-emerald-400">
                     Clean — 0 flagged files in top 3 repos
+                  </p>
+                )}
+              </div>
+
+              <div className="p-4 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-500">
+                  <KeyRound
+                    className={`w-3.5 h-3.5 ${
+                      secretHits.length ? 'text-red-400' : 'text-emerald-400'
+                    }`}
+                  />
+                  Commit Secret Scan
+                </div>
+                {secretHits.length ? (
+                  <ul className="text-xs font-mono text-red-400 space-y-1">
+                    {secretHits.map((hit, idx) => (
+                      <li key={`${hit.repo}-${hit.redacted}-${idx}`} className="break-all">
+                        {hit.type} ({hit.repo}): {hit.redacted}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs font-mono text-emerald-400">
+                    Clean — 0 secret patterns in recent diffs
                   </p>
                 )}
               </div>

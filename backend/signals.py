@@ -56,3 +56,40 @@ async def sniff_repo_leaks(client, owner: str, repo_name: str, headers: dict) ->
         if lower in SUSPICIOUS_FILES or lower.endswith((".pem", ".key", ".p12")):
             hits.append(f"{repo_name}/{name}")
     return hits
+
+import re
+
+SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("OpenAI API Key", re.compile(r"\bsk-[a-zA-Z0-9_-]{20,}\b")),
+    ("GitHub Token", re.compile(r"\b(?:ghp_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{22,})\b")),
+    ("Google / Gemini API Key", re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b")),
+    ("AWS Access Key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("Database URI with Credentials", re.compile(r"\b(?:mongodb\+srv|postgres(?:ql)?|mysql)://[^:\s]+:[^@\s]+@[^\s]+")),
+]
+
+
+def redact_secret(value: str) -> str:
+    if len(value) <= 10:
+        return "****"
+    return f"{value[:4]}****{value[-4:]}"
+
+
+def scan_patch_for_secrets(patch: str, repo_name: str) -> list[dict]:
+    """Scan a unified git diff patch for added lines containing common secret patterns."""
+    findings: list[dict] = []
+    if not patch:
+        return findings
+
+    for line in patch.splitlines():
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        for label, pattern in SECRET_PATTERNS:
+            for match in pattern.findall(line):
+                findings.append(
+                    {
+                        "repo": repo_name,
+                        "type": label,
+                        "redacted": redact_secret(match),
+                    }
+                )
+    return findings
