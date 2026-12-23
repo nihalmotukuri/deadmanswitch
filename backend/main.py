@@ -319,11 +319,13 @@ async def audit_github_user(username: str) -> AuditResponse:
             )
 
         readme_signals = {"emails": [], "socials": []}
-        readme_res = await client.get(
-            f"https://raw.githubusercontent.com/{username}/{username}/main/README.md"
-        )
-        if readme_res.status_code == 200:
-            readme_signals = extract_readme_signals(readme_res.text)
+        for branch in ("main", "master"):
+            readme_res = await client.get(
+                f"https://raw.githubusercontent.com/{username}/{username}/{branch}/README.md"
+            )
+            if readme_res.status_code == 200:
+                readme_signals = extract_readme_signals(readme_res.text)
+                break
 
     hour_counts = Counter(commit_hours)
     utc_histogram = [hour_counts.get(h, 0) for h in range(24)]

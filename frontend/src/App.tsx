@@ -325,7 +325,7 @@ export default function App() {
               <input
                 value={handle}
                 onChange={(e) => setHandle(e.target.value)}
-                placeholder="github username (e.g. nihalmotukuri)"
+                placeholder="github username (e.g. torvalds)"
                 spellCheck={false}
                 autoComplete="off"
                 className="w-full bg-zinc-950 border border-zinc-800 pl-9 pr-4 py-2.5 text-sm font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-400"
