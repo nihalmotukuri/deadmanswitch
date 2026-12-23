@@ -1,5 +1,7 @@
 # DeadManSwitch
 
+![DeadManSwitch auditing @torvalds](docs/demo.png)
+
 A **local-first GitHub digital footprint exposure auditor** that identifies publicly exposed information, behavioral patterns, hardcoded secrets, and potential security risks in your GitHub profile.
 
 Uses a locally hosted Ollama model to generate structured threat reports. Your audit analysis stays on your machine.
