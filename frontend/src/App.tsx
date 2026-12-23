@@ -3,6 +3,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   Circle,
+  Clock,
+  Download,
+  FileJson,
+  FileWarning,
+  Link2,
   Loader2,
   Search,
   ShieldAlert,
@@ -32,6 +37,16 @@ type AuditResponse = {
   }
   active_hours_utc: Record<string, number>
   top_languages: string[]
+  timezone_inference: {
+    confidence: string
+    quiet_window_utc: string | null
+    estimated_offset: string
+  }
+  readme_signals: {
+    emails: string[]
+    socials: string[]
+  }
+  leaked_files: string[]
   signals: Signal[]
 }
 
@@ -85,6 +100,72 @@ export default function App() {
     setCheckedFixes((prev) => ({ ...prev, [label]: !prev[label] }))
   }
 
+  function downloadFile(content: string, filename: string, mime: string) {
+    const blob = new Blob([content], { type: mime })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  function exportJson() {
+    if (!data) return
+    downloadFile(
+      JSON.stringify(data, null, 2),
+      `deadmanswitch-${data.audit.username}.json`,
+      'application/json'
+    )
+  }
+
+  function exportMarkdown() {
+    if (!data) return
+    const { audit, brief } = data
+    const lines = [
+      `# DeadManSwitch Exposure Dossier: @${audit.username}`,
+      '',
+      `- **Paranoia Score:** ${audit.paranoia_score} / 100 (${audit.risk_tier})`,
+      `- **Model:** ${data.model}`,
+      `- **Estimated Timezone:** ${audit.timezone_inference.estimated_offset} (${audit.timezone_inference.confidence} confidence)`,
+      audit.timezone_inference.quiet_window_utc
+        ? `- **Quiet Window (UTC):** ${audit.timezone_inference.quiet_window_utc}`
+        : null,
+      `- **Top Languages:** ${audit.top_languages.join(', ') || 'None'}`,
+      '',
+      '## Executive Summary',
+      brief.executive_summary,
+      '',
+      '## Exposed Signals',
+      ...audit.signals.map(
+        (s) =>
+          `- **[+${s.points} · ${s.severity.toUpperCase()}] ${s.label}** — ${s.evidence}\n  - *Fix:* ${s.fix}`
+      ),
+      '',
+      '## Suspicious Files Detected',
+      audit.leaked_files.length
+        ? audit.leaked_files.map((f) => `- \`${f}\``).join('\n')
+        : '- None detected in top 3 recent repos.',
+      '',
+      '## Profile README Signals',
+      `- **Emails:** ${audit.readme_signals.emails.join(', ') || 'None'}`,
+      `- **Socials:** ${audit.readme_signals.socials.join(', ') || 'None'}`,
+      '',
+      '## Correlation Risks',
+      ...brief.correlation_risks.map((r) => `- ${r}`),
+      '',
+      '## Prioritized Lockdown Plan',
+      ...brief.lockdown_plan.map((p, i) => `${i + 1}. ${p}`),
+      '',
+    ].filter((line) => line !== null)
+
+    downloadFile(
+      lines.join('\n'),
+      `deadmanswitch-${audit.username}.md`,
+      'text/markdown'
+    )
+  }
+
   const simulatedScore = useMemo(() => {
     if (!data) return 0
     const reduced = data.audit.signals.reduce(
@@ -127,9 +208,31 @@ export default function App() {
                 LOCAL OLLAMA
               </span>
             </div>
-            <p className="text-xs text-zinc-500">
-              GitHub digital footprint exposure auditor
-            </p>
+            <div className="flex items-center gap-2">
+              {data && !loading && (
+                <>
+                  <button
+                    type="button"
+                    onClick={exportMarkdown}
+                    className="px-3 py-1.5 rounded border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-800 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export .md
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exportJson}
+                    className="px-3 py-1.5 rounded border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-800 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FileJson className="w-3.5 h-3.5" />
+                    Export .json
+                  </button>
+                </>
+              )}
+              <p className="text-xs text-zinc-500 hidden sm:block">
+                GitHub digital footprint exposure auditor
+              </p>
+            </div>
           </div>
 
           <form onSubmit={runAudit} className="flex gap-2">
@@ -238,6 +341,68 @@ export default function App() {
               </div>
             </div>
 
+            {/* New v0.2 OSINT strip */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="border border-zinc-800 bg-zinc-900/50 rounded-lg p-4 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-zinc-500">
+                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  Inferred Timezone
+                </div>
+                <p className="text-lg font-semibold text-zinc-100">
+                  {data.audit.timezone_inference.estimated_offset}
+                </p>
+                <p className="text-xs text-zinc-400">
+                  {data.audit.timezone_inference.quiet_window_utc
+                    ? `Quiet window: ${data.audit.timezone_inference.quiet_window_utc}`
+                    : 'Not enough commits to infer sleep window'}
+                </p>
+                <p className="text-[11px] uppercase tracking-wider text-zinc-500">
+                  Confidence: {data.audit.timezone_inference.confidence}
+                </p>
+              </div>
+
+              <div className="border border-zinc-800 bg-zinc-900/50 rounded-lg p-4 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-zinc-500">
+                  <Link2 className="w-3.5 h-3.5 text-sky-400" />
+                  Profile README Leaks
+                </div>
+                <p className="text-xs text-zinc-300">
+                  <span className="text-zinc-500">Emails: </span>
+                  {data.audit.readme_signals.emails.length
+                    ? data.audit.readme_signals.emails.join(', ')
+                    : 'None detected'}
+                </p>
+                <p className="text-xs text-zinc-300 break-all">
+                  <span className="text-zinc-500">Socials: </span>
+                  {data.audit.readme_signals.socials.length
+                    ? data.audit.readme_signals.socials.join(', ')
+                    : 'None detected'}
+                </p>
+              </div>
+
+              <div className="border border-zinc-800 bg-zinc-900/50 rounded-lg p-4 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-zinc-500">
+                  <FileWarning
+                    className={`w-3.5 h-3.5 ${
+                      data.audit.leaked_files.length ? 'text-red-400' : 'text-emerald-400'
+                    }`}
+                  />
+                  Suspicious Repo Files
+                </div>
+                {data.audit.leaked_files.length ? (
+                  <ul className="text-xs text-red-400 space-y-1 font-mono">
+                    {data.audit.leaked_files.map((file) => (
+                      <li key={file}>{file}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-emerald-400">
+                    Clean — no flagged config or key files in top 3 recent repos.
+                  </p>
+                )}
+              </div>
+            </div>
+
             {/* 24h UTC Activity Heatmap */}
             <div className="border border-zinc-800 bg-zinc-900/50 rounded-lg p-5 space-y-3">
               <div className="flex items-center justify-between">
@@ -248,7 +413,10 @@ export default function App() {
                   {data.audit.profile_summary.public_repos} public repos
                 </span>
               </div>
-              <div className="grid grid-cols-12 sm:grid-cols-24 gap-1 items-end h-20 pt-2">
+              <div
+                className="grid gap-1 items-end h-20 pt-2 overflow-x-auto"
+                style={{ gridTemplateColumns: 'repeat(24, minmax(0, 1fr))' }}
+              >
                 {Object.entries(data.audit.active_hours_utc).map(([hour, count]) => {
                   const pct = Math.round((count / maxHourCount) * 100)
                   return (

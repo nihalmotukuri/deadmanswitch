@@ -9,6 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 import httpx
 from pydantic import BaseModel
 
+from backend.signals import infer_timezone, extract_readme_signals, sniff_repo_leaks
+
 app = FastAPI(title="DeadManSwitch API", version="0.2.0")
 
 app.add_middleware(
@@ -47,6 +49,9 @@ class AuditResponse(BaseModel):
     profile_summary: dict[str, Any]
     active_hours_utc: dict[str, int]
     top_languages: list[str]
+    timezone_inference: dict[str, Any]
+    readme_signals: dict[str, list[str]]
+    leaked_files: list[str]
     signals: list[Signal]
 
 
@@ -68,6 +73,9 @@ def compute_score(
     repos: list[dict[str, Any]],
     commit_emails: list[str],
     commit_hours: list[int],
+    timezone_inference: dict[str, Any],
+    readme_signals: dict[str, list[str]],
+    leaked_files: list[str],
 ) -> tuple[int, str, list[Signal]]:
     signals: list[Signal] = []
 
@@ -102,6 +110,36 @@ def compute_score(
             )
         )
 
+    if leaked_files:
+        signals.append(
+            Signal(
+                category="secrets",
+                label="Suspicious config or key files committed",
+                evidence=", ".join(leaked_files[:5]),
+                points=15,
+                severity="high",
+                fix="Rotate any exposed credentials immediately, add secret/config patterns to .gitignore, and scrub them from Git history.",
+            )
+        )
+
+    readme_emails = [
+        e
+        for e in readme_signals.get("emails", [])
+        if "users.noreply.github.com" not in e.lower()
+        and e.lower() != (profile.get("email") or "").lower()
+    ]
+    if readme_emails:
+        signals.append(
+            Signal(
+                category="contact",
+                label="Email exposed inside profile README",
+                evidence=", ".join(readme_emails[:5]),
+                points=8,
+                severity="medium",
+                fix="Replace raw email addresses in your profile README with a contact form, alias, or remove them.",
+            )
+        )
+
     if profile.get("location"):
         signals.append(
             Signal(
@@ -126,13 +164,15 @@ def compute_score(
             )
         )
 
-    if profile.get("blog") or profile.get("twitter_username"):
-        links = [x for x in [profile.get("blog"), profile.get("twitter_username")] if x]
+    links = [x for x in [profile.get("blog"), profile.get("twitter_username")] if x]
+    links.extend(readme_signals.get("socials", []))
+    unique_links = sorted(set(links))
+    if unique_links:
         signals.append(
             Signal(
                 category="footprint",
                 label="Cross-linked external accounts",
-                evidence=" | ".join(links),
+                evidence=" | ".join(unique_links[:6]),
                 points=10,
                 severity="low",
                 fix="Audit linked domains/handles for additional personal details (phone, resume PDFs, WHOIS data).",
@@ -141,11 +181,16 @@ def compute_score(
 
     if len(commit_hours) >= 5:
         peak_hour, peak_count = Counter(commit_hours).most_common(1)[0]
+        tz_note = timezone_inference.get("estimated_offset", "Unknown")
+        quiet = timezone_inference.get("quiet_window_utc")
+        evidence = f"Peak at {peak_hour:02d}:00 UTC ({peak_count} commits). Estimated offset: {tz_note}"
+        if quiet:
+            evidence += f" (quiet window {quiet})"
         signals.append(
             Signal(
                 category="behavior",
                 label="Predictable coding schedule (timezone fingerprint)",
-                evidence=f"Peak activity at {peak_hour:02d}:00 UTC ({peak_count} recent commits sampled)",
+                evidence=evidence,
                 points=10,
                 severity="medium",
                 fix="Be aware that commit timestamps leak sleep/work schedules and approximate timezone even with location hidden.",
@@ -179,7 +224,8 @@ def compute_score(
 
 @app.get("/api/audit/{username}", response_model=AuditResponse)
 async def audit_github_user(username: str) -> AuditResponse:
-    async with httpx.AsyncClient(timeout=15.0, headers=gh_headers()) as client:
+    headers = gh_headers()
+    async with httpx.AsyncClient(timeout=15.0, headers=headers) as client:
         prof_res = await client.get(f"{GITHUB_API}/users/{username}")
         if prof_res.status_code == 404:
             raise HTTPException(status_code=404, detail="GitHub user not found")
@@ -197,29 +243,50 @@ async def audit_github_user(username: str) -> AuditResponse:
 
         commit_emails: list[str] = []
         commit_hours: list[int] = []
+        leaked_files: list[str] = []
+
         for repo in repos[:3]:
             commits_res = await client.get(
                 f"{GITHUB_API}/repos/{username}/{repo['name']}/commits",
                 params={"author": username, "per_page": 15},
             )
-            if commits_res.status_code != 200:
-                continue
-            for c in commits_res.json():
-                commit_obj = c.get("commit", {})
-                author = commit_obj.get("author", {})
-                committer = commit_obj.get("committer", {})
-                if author.get("email"):
-                    commit_emails.append(author["email"])
-                if committer.get("email"):
-                    commit_emails.append(committer["email"])
-                if author.get("date"):
-                    dt = datetime.fromisoformat(author["date"].replace("Z", "+00:00"))
-                    commit_hours.append(dt.hour)
+            if commits_res.status_code == 200:
+                for c in commits_res.json():
+                    commit_obj = c.get("commit", {})
+                    author = commit_obj.get("author", {})
+                    committer = commit_obj.get("committer", {})
+                    if author.get("email"):
+                        commit_emails.append(author["email"])
+                    if committer.get("email"):
+                        commit_emails.append(committer["email"])
+                    if author.get("date"):
+                        dt = datetime.fromisoformat(author["date"].replace("Z", "+00:00"))
+                        commit_hours.append(dt.hour)
 
-    score, tier, signals = compute_score(profile, repos, commit_emails, commit_hours)
+            leaked_files.extend(await sniff_repo_leaks(client, username, repo["name"], headers))
+
+        readme_signals = {"emails": [], "socials": []}
+        readme_res = await client.get(
+            f"https://raw.githubusercontent.com/{username}/{username}/main/README.md"
+        )
+        if readme_res.status_code == 200:
+            readme_signals = extract_readme_signals(readme_res.text)
 
     hour_counts = Counter(commit_hours)
-    active_hours_utc = {f"{h:02d}": hour_counts.get(h, 0) for h in range(24)}
+    utc_histogram = [hour_counts.get(h, 0) for h in range(24)]
+    active_hours_utc = {f"{h:02d}": utc_histogram[h] for h in range(24)}
+    timezone_inference = infer_timezone(utc_histogram)
+
+    score, tier, signals = compute_score(
+        profile,
+        repos,
+        commit_emails,
+        commit_hours,
+        timezone_inference,
+        readme_signals,
+        leaked_files,
+    )
+
     top_languages = [
         lang for lang, _ in Counter(r["language"] for r in repos if r.get("language")).most_common(5)
     ]
@@ -237,6 +304,9 @@ async def audit_github_user(username: str) -> AuditResponse:
         },
         active_hours_utc=active_hours_utc,
         top_languages=top_languages,
+        timezone_inference=timezone_inference,
+        readme_signals=readme_signals,
+        leaked_files=leaked_files,
         signals=signals,
     )
 
@@ -262,6 +332,9 @@ async def generate_threat_brief(username: str) -> BriefResponse:
         "risk_tier": audit.risk_tier,
         "profile_summary": audit.profile_summary,
         "top_languages": audit.top_languages,
+        "timezone_inference": audit.timezone_inference,
+        "readme_signals": audit.readme_signals,
+        "leaked_files": audit.leaked_files,
         "signals": [s.model_dump() for s in audit.signals],
     }
 
