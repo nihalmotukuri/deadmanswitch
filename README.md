@@ -1,43 +1,73 @@
-# DeadManSwitch
+# DeadManSwitch ☠️
 
-A 100% local, privacy-first **GitHub digital footprint exposure auditor**.
+A **local-first GitHub digital footprint exposure auditor** that identifies publicly exposed information, behavioral patterns, and potential security risks in your GitHub profile.
 
-DeadManSwitch scans a public GitHub profile and recent commit metadata, computes a deterministic **Paranoia Score (0–100)**, and uses a local **Ollama** model (`qwen2.5:7b-instruct`) to generate a structured exposure brief, correlation risks, and a prioritized lockdown plan—with zero third-party LLM API calls.
+Uses a locally hosted Ollama model to generate structured threat reports. Your audit analysis stays on your machine.
 
 ## Features
-- **Signal Extraction:** Checks public profile email, non-noreply Git commit author/committer emails, location, employer/company, cross-linked accounts, tech stack, and 24-hour UTC commit activity fingerprint.
-- **Deterministic Paranoia Score:** Reproducible 0–100 weighted rubric (`LOW` / `MODERATE` / `HIGH EXPOSURE`).
-- **Local AI Threat Brief:** Powered by Ollama (`qwen2.5:7b-instruct`) in strict JSON mode.
-- **Interactive Dossier UI:** Dark minimalist React + Tailwind dashboard with a live remediation checklist that simulates your score dropping as you tick off fixes.
 
-## Stack
-- **Backend:** Python, FastAPI, httpx, Pydantic
-- **Local AI:** Ollama (`qwen2.5:7b-instruct`)
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS, Lucide Icons
+- **Paranoia Score (0–100):** Weighted exposure score across identity, contact, behavior, and stack signals.
+- **Commit Email Detection:** Extracts author emails from public Git commit metadata.
+- **Timezone Inference:** Analyzes commit timestamps to estimate UTC offset and sleep windows.
+- **README Analysis:** Detects exposed emails and social links.
+- **Repository File Sniffing:** Checks the top 3 recently updated repositories for suspicious config and key files.
+- **Fix Simulation:** Toggle exposure signals to see how remediation affects your score.
+- **Local Export:** Export audit reports as Markdown or JSON.
+- **AI Threat Brief:** Generates executive summaries, correlation risks, and prioritized recommendations using local Ollama.
 
-## Quick Start
+## Tech Stack
 
-### 1. Pull the local model
+- **Backend:** FastAPI, Python, httpx, Pydantic
+- **Frontend:** React, TypeScript, Tailwind CSS, Vite, Lucide
+- **LLM:** Ollama (`qwen2.5:7b-instruct`)
+
+## Setup
+
+### 1. Ollama
+
 ```bash
+ollama serve
 ollama pull qwen2.5:7b-instruct
 ```
 
-### 2. Run the backend
+### 2. Backend
+
+From the project root:
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+
 pip install -r backend/requirements.txt
+
+# Optional: GitHub API authentication
+export GITHUB_TOKEN="your_token_here"
+
 uvicorn backend.main:app --reload --port 8000
 ```
-*(Optional: set `GITHUB_TOKEN` to avoid the 60 req/hr unauthenticated GitHub API rate limit, and `OLLAMA_MODEL` to swap models.)*
 
-### 3. Run the frontend
+### 3. Frontend
+
+In a separate terminal:
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Open `http://localhost:5173`, enter a GitHub username, and click **Run Audit**.
 
-## Note
-Built strictly for defensive self-auditing and privacy awareness on public GitHub metadata.
+Open the local Vite URL, enter a GitHub username, and run an audit.
+
+## API Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/audit/{username}` | Returns exposure signals, heatmap, timezone inference, and score. |
+| POST | `/api/audit/{username}/brief` | Runs the audit and generates a local Ollama threat brief. |
+
+## Privacy
+
+- Analysis and AI processing happen locally.
+- No external AI APIs are used.
+- GitHub is contacted to retrieve publicly available profile and repository data.
+- Reports are exported and stored locally.
